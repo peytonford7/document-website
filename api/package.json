@@ -6,7 +6,8 @@
     "scripts": {
         "start": "node app.js",
         "dev": "nodemon app.js",
-        "format": "prettier --write ."
+        "format": "prettier --write .",
+        "test": "node --test"
     },
     "type": "module",
     "keywords": [],
