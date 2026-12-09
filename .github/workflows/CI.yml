@@ -28,9 +28,18 @@ jobs:
           fetch-depth: 2
 
       - run: |
-          git show HEAD | head -c 40000 > diff.txt
+          set -o pipefail
+          git show HEAD > full.diff
+          head -c 40000 full.diff > diff.txt
           jq -n --rawfile diff diff.txt '{
             model: "qwen2.5-coder:7b",
             stream: false,
             prompt: ("Summarize this change, describe the code, and give one concrete suggestion to improve it:\n\n" + $diff)
-          }' | curl -s --max-time 900 http://192.168.1.189:11434/api/generate -d @- | jq -r .response >> "$GITHUB_STEP_SUMMARY"
+          }' | curl -sf --max-time 900 http://192.168.1.189:11434/api/generate -d @- | jq -r '.response // empty' > review.md
+          if [ "$(tr -d '[:space:]' < review.md | wc -c)" -lt 100 ]; then
+            echo "::error::Ollama returned an empty or too-short review"
+            cat review.md
+            exit 1
+          fi
+          cat review.md
+          cat review.md >> "$GITHUB_STEP_SUMMARY"
