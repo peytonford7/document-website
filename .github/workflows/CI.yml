@@ -17,7 +17,7 @@ jobs:
   ollama-check:
     runs-on: self-hosted
     steps:
-      - run: curl -sf --max-time 10 http://192.168.1.188:11434/api/tags | jq -e '.models[] | select(.name == "qwen2.5-coder:7b")'
+      - run: curl -sf --max-time 10 http://192.168.1.189:11434/api/tags | jq -e '.models[] | select(.name == "qwen2.5-coder:7b")'
 
   review:
     runs-on: self-hosted
@@ -33,4 +33,4 @@ jobs:
             model: "qwen2.5-coder:7b",
             stream: false,
             prompt: ("Summarize this change, describe the code, and give one concrete suggestion to improve it:\n\n" + $diff)
-          }' | curl -s --max-time 900 http://192.168.1.188:11434/api/generate -d @- | jq -r .response >> "$GITHUB_STEP_SUMMARY"
+          }' | curl -s --max-time 900 http://192.168.1.189:11434/api/generate -d @- | jq -r .response >> "$GITHUB_STEP_SUMMARY"
