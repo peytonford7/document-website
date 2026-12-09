@@ -17,7 +17,7 @@ jobs:
   ollama-check:
     runs-on: self-hosted
     steps:
-      - run: curl -sf --max-time 10 http://192.168.1.189:11434/api/tags | jq -e '.models[] | select(.name == "qwen2.5-coder:7b")'
+      - run: curl -sf --max-time 10 http://192.168.1.189:11434/api/tags | jq -e '.models[] | select(.name == "gpt-oss:20b")'
 
   review:
     runs-on: self-hosted
@@ -32,10 +32,10 @@ jobs:
           git show HEAD > full.diff
           head -c 40000 full.diff > diff.txt
           jq -n --rawfile diff diff.txt '{
-            model: "qwen2.5-coder:7b",
+            model: "gpt-oss:20b",
             stream: false,
             prompt: ("Summarize this change, describe the code, and give one concrete suggestion to improve it:\n\n" + $diff)
-          }' | curl -sf --max-time 900 http://192.168.1.189:11434/api/generate -d @- | jq -r '.response // empty' > review.md
+          }' | curl -sf --max-time 1800 http://192.168.1.189:11434/api/generate -d @- | jq -r '.response // empty' > review.md
           if [ "$(tr -d '[:space:]' < review.md | wc -c)" -lt 100 ]; then
             echo "::error::Ollama returned an empty or too-short review"
             cat review.md
