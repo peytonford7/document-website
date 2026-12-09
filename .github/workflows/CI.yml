@@ -1,0 +1,17 @@
+name: CI
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: self-hosted
+    env:
+      OLLAMA_HOST: http://192.168.1.188:11434
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check Ollama is reachable
+        run: curl -sf $OLLAMA_HOST/api/tags
