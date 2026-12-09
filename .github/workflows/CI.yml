@@ -27,19 +27,27 @@ jobs:
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/dev'
     runs-on: self-hosted
     needs: [build, ollama-check]
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 2
+          fetch-depth: 0
 
       - run: |
           set -o pipefail
-          git diff HEAD~1 HEAD > full.diff
+          BASE="${{ github.base_ref || 'main' }}"
+          git diff "origin/$BASE...HEAD" > full.diff
+          if [ ! -s full.diff ]; then
+            echo "No changes relative to $BASE, skipping review" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           head -c 40000 full.diff > diff.txt
           jq -n --rawfile diff diff.txt '{
             model: "gpt-oss:20b",
             stream: false,
-            prompt: ("Summarize this change, describe the code, and give one concrete suggestion to improve it:\n\n" + $diff)
+            prompt: ("Review this diff. Summarize the change, describe the code, and give one concrete suggestion to improve it. Only request changes for real bugs, security problems, or broken functionality, not style. End with exactly one line: VERDICT: APPROVE or VERDICT: REQUEST_CHANGES\n\n" + $diff)
           }' | curl -sf --max-time 1800 http://192.168.1.189:11434/api/generate -d @- | jq -r '.response // empty' > review.md
           if [ "$(tr -d '[:space:]' < review.md | wc -c)" -lt 100 ]; then
             echo "::error::Ollama returned an empty or too-short review"
@@ -48,3 +56,18 @@ jobs:
           fi
           cat review.md
           cat review.md >> "$GITHUB_STEP_SUMMARY"
+
+          VERDICT=$(grep -oE 'VERDICT: (APPROVE|REQUEST_CHANGES)' review.md | tail -1 | cut -d' ' -f2 || true)
+          [ -n "$VERDICT" ] || { echo "::error::No verdict in review"; exit 1; }
+          echo "Verdict: $VERDICT"
+
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            jq -n --rawfile body review.md --arg event "$VERDICT" '{body: $body, event: $event}' |
+              curl -sf -X POST \
+                -H "Authorization: Bearer ${{ github.token }}" \
+                -H "Accept: application/vnd.github+json" \
+                "https://api.github.com/repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/reviews" \
+                -d @- > /dev/null
+          fi
+
+          [ "$VERDICT" = "APPROVE" ] || { echo "::error::AI review requested changes"; exit 1; }
