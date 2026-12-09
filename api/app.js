@@ -22,6 +22,10 @@ app.use(cookieParser());
 app.set('view engine', 'ejs');
 app.use('/', router);
 
+app.use((req, res) => {
+    res.status(404).render('about', { title: 'Page not found' });
+});
+
 const mongoURI = process.env.MONGODB_URI;
 const connectToMongo = async () => {
     try {
@@ -38,4 +42,3 @@ const port = process.env.PORT || 3000;
 https.createServer(sslOptions, app).listen(port, () => {
     console.log(`Server is running on port ${port}`);
 });
-
