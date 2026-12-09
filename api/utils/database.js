@@ -9,7 +9,7 @@ const getById = async (Model, id) => {
 const getNextId = async (Model) => {
     const lastEntry = await Model.findOne().sort({ id: -1 });
     return lastEntry ? lastEntry.id + 1 : 1;
-}
+};
 
 const create = async (Model, data) => {
     const file = new Model(data);

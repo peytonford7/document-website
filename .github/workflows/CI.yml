@@ -9,7 +9,7 @@ jobs:
       run:
         working-directory: api
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: npm ci
       - run: npx prettier --check .
       - run: npm test
@@ -23,7 +23,7 @@ jobs:
     runs-on: self-hosted
     needs: [build, ollama-check]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 2
 

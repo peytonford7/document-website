@@ -7,7 +7,9 @@ const router = Router();
 const upload = multer({ dest: 'uploads/' });
 
 router.get('/upload', async (req, res) => {
-    const panels = await Panel.find({ username: req.user.username }).sort({ id: 1 }).select('id title');
+    const panels = await Panel.find({ username: req.user.username })
+        .sort({ id: 1 })
+        .select('id title');
     res.render('upload', { title: 'Upload File', user: req.user || null, panels });
 });
 router.post('/upload', upload.single('file'), async (req, res) => {
