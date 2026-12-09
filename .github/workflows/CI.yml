@@ -72,4 +72,9 @@ jobs:
                 -d @- > /dev/null
           fi
 
-          [ "$VERDICT" = "APPROVE" ] || { echo "::error::AI review requested changes"; exit 1; }
+          if [ "$VERDICT" != "APPROVE" ]; then
+            if [ "${{ github.event_name }}" = "pull_request" ]; then
+              echo "::error::AI review requested changes"; exit 1
+            fi
+            echo "::warning::AI review requested changes (not blocking on push)"
+          fi

@@ -23,7 +23,7 @@ app.set('view engine', 'ejs');
 app.use('/', router);
 
 app.use((req, res) => {
-    res.status(404).render('about', { title: 'Page not found' });
+    res.status(404).render('404', { title: 'Page not found', user: req.user || null });
 });
 
 const mongoURI = process.env.MONGODB_URI;
