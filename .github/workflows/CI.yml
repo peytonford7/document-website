@@ -1,6 +1,10 @@
 name: CI
 
-on: push
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [main]
 
 jobs:
   build:
@@ -20,6 +24,7 @@ jobs:
       - run: curl -sf --max-time 10 http://192.168.1.189:11434/api/tags | jq -e '.models[] | select(.name == "gpt-oss:20b")'
 
   review:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/dev'
     runs-on: self-hosted
     needs: [build, ollama-check]
     steps:
@@ -29,7 +34,7 @@ jobs:
 
       - run: |
           set -o pipefail
-          git show HEAD > full.diff
+          git diff HEAD~1 HEAD > full.diff
           head -c 40000 full.diff > diff.txt
           jq -n --rawfile diff diff.txt '{
             model: "gpt-oss:20b",
