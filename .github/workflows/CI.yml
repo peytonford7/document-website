@@ -1,17 +1,36 @@
 name: CI
 
-on:
-  push:
-    branches: [main, dev]
-  pull_request:
+on: push
 
 jobs:
   build:
     runs-on: self-hosted
-    env:
-      OLLAMA_HOST: http://192.168.1.188:11434
+    defaults:
+      run:
+        working-directory: api
     steps:
       - uses: actions/checkout@v4
+      - run: npm ci
+      - run: npx prettier --check .
+      - run: npm test
 
-      - name: Check Ollama is reachable
-        run: curl -sf $OLLAMA_HOST/api/tags
+  ollama-check:
+    runs-on: self-hosted
+    steps:
+      - run: curl -sf --max-time 10 http://192.168.1.188:11434/api/tags | jq -e '.models[] | select(.name == "qwen2.5-coder:7b")'
+
+  review:
+    runs-on: self-hosted
+    needs: [build, ollama-check]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - run: |
+          git show HEAD | head -c 40000 > diff.txt
+          jq -n --rawfile diff diff.txt '{
+            model: "qwen2.5-coder:7b",
+            stream: false,
+            prompt: ("Summarize this change, describe the code, and give one concrete suggestion to improve it:\n\n" + $diff)
+          }' | curl -s --max-time 900 http://192.168.1.188:11434/api/generate -d @- | jq -r .response >> "$GITHUB_STEP_SUMMARY"
