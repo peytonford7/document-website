@@ -47,6 +47,8 @@ jobs:
           jq -n --rawfile diff diff.txt '{
             model: "gpt-oss:20b",
             stream: false,
+            think: "low",
+            options: { num_ctx: 16384 },
             prompt: ("Review this diff. Summarize the change, describe the code, and give one concrete suggestion to improve it. Only request changes for real bugs, security problems, or broken functionality, not style. End with exactly one line: VERDICT: APPROVE or VERDICT: REQUEST_CHANGES\n\n" + $diff)
           }' | curl -sf --max-time 1800 http://192.168.1.189:11434/api/generate -d @- | jq -r '.response // empty' > review.md
           if [ "$(tr -d '[:space:]' < review.md | wc -c)" -lt 100 ]; then
