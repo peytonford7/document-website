@@ -9,14 +9,29 @@ on:
 jobs:
   build:
     runs-on: self-hosted
+    permissions:
+      contents: read
+      pull-requests: write
     defaults:
       run:
         working-directory: api
+        shell: bash
     steps:
       - uses: actions/checkout@v5
-      - run: npm ci
-      - run: npx prettier --check .
-      - run: npm test
+
+      - run: (npm ci && npx prettier --check . && npm test) 2>&1 | tee build.log
+
+      - if: always()
+        run: |
+          echo "✅ Build passed." > comment.md
+          if [ "${{ job.status }}" != "success" ]; then
+            jq -n --arg log "$(tail -c 20000 build.log)" '{model: "gpt-oss:20b", stream: false, think: "low", options: {num_ctx: 16384},
+              prompt: ("This CI build failed. Explain in plain English what failed, why, and how to fix it:\n\n" + $log)}' |
+              curl -s http://192.168.1.189:11434/api/generate -d @- | jq -r '.response // "❌ Build failed. Check the build log."' > comment.md
+          fi
+          cat comment.md >> "$GITHUB_STEP_SUMMARY"
+          [ -z "${{ github.event.pull_request.comments_url }}" ] || jq -n --rawfile b comment.md '{body: $b}' |
+            curl -s -H "Authorization: Bearer ${{ github.token }}" -d @- "${{ github.event.pull_request.comments_url }}"
 
   ollama-check:
     runs-on: self-hosted
