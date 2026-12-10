@@ -1,0 +1,62 @@
+name: Issues
+
+on:
+  issues:
+    types: [opened]
+  issue_comment:
+    types: [created]
+
+jobs:
+  suggest-fix:
+    if: >-
+      !github.event.issue.pull_request &&
+      github.event.comment.user.type != 'Bot' &&
+      !startsWith(github.event.comment.body, '**Files checked:**') &&
+      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association || github.event.issue.author_association)
+    runs-on: self-hosted
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - env:
+          TITLE: ${{ github.event.issue.title }}
+          BODY: ${{ github.event.issue.body }}
+          LABELS: ${{ join(github.event.issue.labels.*.name, ', ') }}
+          TOKEN: ${{ secrets.ISSUE_BOT_TOKEN || github.token }}
+        run: |
+          ask() {
+            jq -n --arg p "$1" '{model: "gpt-oss:20b", stream: false, think: "low", options: {num_ctx: 16384}, prompt: $p}' |
+              curl -s http://192.168.1.189:11434/api/generate -d @- | jq -r '.response // empty'
+          }
+
+          COMMENTS=$(curl -s -H "Authorization: Bearer $TOKEN" "${{ github.event.issue.comments_url }}" |
+            jq -r '.[] | select(.user.type != "Bot" and (.body | startswith("**Files checked:**") | not)) | "\(.user.login): \(.body)"')
+
+          ISSUE="Issue: $TITLE
+          Labels: $LABELS
+          $BODY
+
+          Comments:
+          $COMMENTS"
+
+          PICKED=$(ask "$ISSUE
+
+          Which of these files are most likely involved? Reply with only file paths, one per line, at most 5.
+          $(git ls-files)")
+
+          git ls-files | grep -Fx -f <(echo "$PICKED") > files.txt || true
+          CODE=$(xargs -r -d '\n' tail -n +1 < files.txt | head -c 30000)
+
+          FIX=$(ask "$ISSUE
+
+          Code:
+          $CODE
+
+          Explain the likely cause and suggest a fix with the exact code change. If the code does not support the issue, say so.")
+
+          jq -n --arg b "**Files checked:** $(paste -sd, files.txt)
+
+          ${FIX:-Ollama could not suggest a fix.}" '{body: $b}' |
+            curl -s -H "Authorization: Bearer $TOKEN" -d @- "${{ github.event.issue.comments_url }}"
