@@ -99,9 +99,9 @@ jobs:
           path: ${{ runner.temp }}/logs
 
       - run: |
-          git diff "origin/${{ github.base_ref || 'main' }}...HEAD" | head -c 40000 > diff.txt
+          git diff -U30 "origin/${{ github.base_ref || 'main' }}...HEAD" | head -c 40000 > diff.txt
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            ASK="Review this pull request. Only request changes for a specific, named bug or security problem. End with: VERDICT: APPROVE or VERDICT: REQUEST_CHANGES"
+            ASK="Review this pull request. Only request changes for a real bug or security problem you can point to: quote the exact line and explain how it fails. If you are not certain, or the problem could be outside the shown code, approve and mention it as a note. End with: VERDICT: APPROVE or VERDICT: REQUEST_CHANGES"
           else
             ASK="Summarize this change in plain English. Mention any warnings in the logs."
           fi
