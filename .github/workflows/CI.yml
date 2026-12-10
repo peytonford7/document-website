@@ -9,26 +9,68 @@ on:
 jobs:
   build:
     runs-on: self-hosted
-    permissions:
-      contents: read
-      pull-requests: write
     defaults:
       run:
         working-directory: api
         shell: bash
     steps:
       - uses: actions/checkout@v5
-
-      - run: (npm ci && npx prettier --check . && npm test) 2>&1 | tee build.log
-
+      - run: npm ci 2>&1 | tee build.log
       - if: always()
-        run: |
-          echo "✅ Build passed." > comment.md
-          if [ "${{ job.status }}" != "success" ]; then
-            jq -n --arg log "$(tail -c 20000 build.log)" '{model: "gpt-oss:20b", stream: false, think: "low", options: {num_ctx: 16384},
-              prompt: ("This CI build failed. Explain in plain English what failed, why, and how to fix it:\n\n" + $log)}' |
-              curl -s http://192.168.1.189:11434/api/generate -d @- | jq -r '.response // "❌ Build failed. Check the build log."' > comment.md
-          fi
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: api/build.log
+
+  lint:
+    needs: build
+    runs-on: self-hosted
+    defaults:
+      run:
+        working-directory: api
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - run: npm ci --silent && npx prettier --check . 2>&1 | tee lint.log
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lint-log
+          path: api/lint.log
+
+  test:
+    needs: build
+    runs-on: self-hosted
+    defaults:
+      run:
+        working-directory: api
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - run: npm ci --silent && npm test 2>&1 | tee test.log
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-log
+          path: api/test.log
+
+  explain:
+    needs: [build, lint, test]
+    if: failure()
+    runs-on: self-hosted
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "*-log"
+          merge-multiple: true
+          path: ${{ runner.temp }}/logs
+      - run: |
+          cd "$RUNNER_TEMP/logs"
+          jq -n --arg log "$(tail -c 7000 *.log)" '{model: "gpt-oss:20b", stream: false, think: "low", options: {num_ctx: 16384},
+            prompt: ("This CI pipeline failed. Below are the ends of the build, lint and test logs. Explain in plain English what failed, why, and how to fix it:\n\n" + $log)}' |
+            curl -s http://192.168.1.189:11434/api/generate -d @- | jq -r '.response // "❌ CI failed. Check the job logs."' > comment.md
           cat comment.md >> "$GITHUB_STEP_SUMMARY"
           [ -z "${{ github.event.pull_request.comments_url }}" ] || jq -n --rawfile b comment.md '{body: $b}' |
             curl -s -H "Authorization: Bearer ${{ github.token }}" -d @- "${{ github.event.pull_request.comments_url }}"
@@ -41,7 +83,7 @@ jobs:
   review:
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/dev'
     runs-on: self-hosted
-    needs: [build, ollama-check]
+    needs: [lint, test, ollama-check]
     permissions:
       contents: read
       pull-requests: write
@@ -49,6 +91,12 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "*-log"
+          merge-multiple: true
+          path: ${{ runner.temp }}/logs
 
       - run: |
           set -o pipefail
@@ -59,12 +107,12 @@ jobs:
             exit 0
           fi
           head -c 40000 full.diff > diff.txt
-          jq -n --rawfile diff diff.txt '{
+          jq -n --rawfile diff diff.txt --arg log "$(tail -c 2000 "$RUNNER_TEMP"/logs/*.log)" '{
             model: "gpt-oss:20b",
             stream: false,
             think: "low",
             options: { num_ctx: 16384 },
-            prompt: ("Review this diff. Summarize the change, describe the code, and give one concrete suggestion to improve it. Only request changes for real bugs, security problems, or broken functionality, not style. End with exactly one line: VERDICT: APPROVE or VERDICT: REQUEST_CHANGES\n\n" + $diff)
+            prompt: ("Review this diff. Summarize the change, describe the code, and give one concrete suggestion to improve it. Mention any warnings in the build, lint and test logs. Only request changes for real bugs, security problems, or broken functionality, not style. End with exactly one line: VERDICT: APPROVE or VERDICT: REQUEST_CHANGES\n\n### Build, lint and test logs\n" + $log + "\n\n### Diff\n" + $diff)
           }' | curl -sf --max-time 1800 http://192.168.1.189:11434/api/generate -d @- | jq -r '.response // empty' > review.md
           if [ "$(tr -d '[:space:]' < review.md | wc -c)" -lt 100 ]; then
             echo "::error::Ollama returned an empty or too-short review"
