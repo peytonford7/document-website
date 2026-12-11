@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+env:
+  OLLAMA_URL: ${{ vars.OLLAMA_URL || 'http://192.168.1.189:11434' }}
+
 jobs:
   build:
     runs-on: self-hosted
@@ -15,75 +18,80 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v5
-      - run: npm ci 2>&1 | tee build.log
-      - if: always()
-        uses: actions/upload-artifact@v7
+      - uses: actions/setup-node@v6
         with:
-          name: build-log
-          path: api/build.log
+          node-version: 22
+          cache: npm
+          cache-dependency-path: api/package-lock.json
 
-  lint:
-    needs: build
-    runs-on: self-hosted
-    defaults:
-      run:
-        working-directory: api
-        shell: bash
-    steps:
-      - uses: actions/checkout@v5
-      - run: npm ci --silent && npx prettier --check . 2>&1 | tee lint.log
-      - if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: lint-log
-          path: api/lint.log
+      - id: install
+        name: Install
+        run: npm ci 2>&1 | tee build.log
 
-  test:
-    needs: build
-    runs-on: self-hosted
-    defaults:
-      run:
-        working-directory: api
-        shell: bash
-    steps:
-      - uses: actions/checkout@v5
-      - run: npm ci --silent && npm test 2>&1 | tee test.log
+      - name: Lint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npx prettier --check . 2>&1 | tee lint.log
+
+      - id: test
+        name: Test
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm test 2>&1 | tee test.log
+
+      - name: Coverage summary
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        run: |
+          {
+            echo '### Test coverage'
+            echo '```'
+            sed -n '/start of coverage report/,/end of coverage report/p' test.log | sed 's/^# //'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: test-log
-          path: api/test.log
+          name: ci-logs
+          path: api/*.log
 
   explain:
-    needs: [build, lint, test]
+    needs: build
     if: failure()
     runs-on: self-hosted
+    defaults:
+      run:
+        shell: bash
     permissions:
       pull-requests: write
     steps:
       - uses: actions/download-artifact@v8
         with:
-          pattern: "*-log"
-          merge-multiple: true
+          name: ci-logs
           path: ${{ runner.temp }}/logs
       - run: |
           cd "$RUNNER_TEMP/logs"
           jq -n --arg log "$(tail -c 7000 *.log)" '{model: "gpt-oss:20b", stream: false, think: "low", options: {num_ctx: 16384},
             prompt: ("This CI pipeline failed. Below are the ends of the build, lint and test logs. Explain in plain English what failed, why, and how to fix it:\n\n" + $log)}' |
-            curl -s http://192.168.1.189:11434/api/generate -d @- | jq -r '.response // "❌ CI failed. Check the job logs."' > comment.md
+            curl -s "$OLLAMA_URL/api/generate" -d @- | jq -r '.response // empty' > comment.md || true
+          [ -s comment.md ] || echo "❌ CI failed. Check the job logs." > comment.md
           cat comment.md >> "$GITHUB_STEP_SUMMARY"
           [ -z "${{ github.event.pull_request.comments_url }}" ] || jq -n --rawfile b comment.md '{body: $b}' |
-            curl -s -H "Authorization: Bearer ${{ github.token }}" -d @- "${{ github.event.pull_request.comments_url }}"
+            curl -s -H "Authorization: Bearer ${{ github.token }}" -d @- "${{ github.event.pull_request.comments_url }}" > /dev/null
 
   ollama-check:
     runs-on: self-hosted
+    defaults:
+      run:
+        shell: bash
     steps:
-      - run: curl -sf --max-time 10 http://192.168.1.189:11434/api/tags | jq -e '.models[] | select(.name == "gpt-oss:20b")'
+      - run: curl -sf --max-time 10 "$OLLAMA_URL/api/tags" | jq -e '.models[] | select(.name == "gpt-oss:20b")'
 
   review:
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/dev'
     runs-on: self-hosted
-    needs: [lint, test, ollama-check]
+    needs: [build, ollama-check]
+    defaults:
+      run:
+        shell: bash
     permissions:
       contents: read
       pull-requests: write
@@ -94,12 +102,12 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          pattern: "*-log"
-          merge-multiple: true
+          name: ci-logs
           path: ${{ runner.temp }}/logs
 
       - run: |
-          git diff -U30 "origin/${{ github.base_ref || 'main' }}...HEAD" | head -c 40000 > diff.txt
+          git diff -U30 "origin/${{ github.base_ref || 'main' }}...HEAD" > full.diff
+          head -c 40000 full.diff > diff.txt
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             ASK="Review this pull request. Only request changes for a real bug or security problem you can point to: quote the exact line and explain how it fails. If you are not certain, or the problem could be outside the shown code, approve and mention it as a note. End with: VERDICT: APPROVE or VERDICT: REQUEST_CHANGES"
           else
@@ -107,13 +115,14 @@ jobs:
           fi
           jq -n --arg p "$ASK" --arg log "$(tail -c 2000 "$RUNNER_TEMP"/logs/*.log)" --rawfile diff diff.txt '{model: "gpt-oss:20b", stream: false, think: "low",
             options: {num_ctx: 16384}, prompt: ($p + "\n\n### Logs\n" + $log + "\n\n### Diff\n" + $diff)}' |
-            curl -s http://192.168.1.189:11434/api/generate -d @- | jq -r '.response // empty' > review.md
+            curl -s "$OLLAMA_URL/api/generate" -d @- | jq -r '.response // empty' > review.md
           [ -s review.md ] || { echo "::error::Ollama gave no reply"; exit 1; }
           tee -a "$GITHUB_STEP_SUMMARY" < review.md
 
           [ "${{ github.event_name }}" = "pull_request" ] || exit 0
-          VERDICT=$(grep -oE 'APPROVE|REQUEST_CHANGES' review.md | tail -1)
-          jq -n --rawfile body review.md --arg event "${VERDICT:-REQUEST_CHANGES}" '{body: $body, event: $event}' |
+          # Advisory only: post the review as a comment and warn, but never block the PR.
+          VERDICT=$(grep -oE 'APPROVE|REQUEST_CHANGES' review.md | tail -1 || true)
+          jq -n --rawfile body review.md '{body: $body, event: "COMMENT"}' |
             curl -s -H "Authorization: Bearer ${{ github.token }}" -d @- \
-              "https://api.github.com/repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/reviews"
-          [ "$VERDICT" = "APPROVE" ]
+              "https://api.github.com/repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/reviews" > /dev/null
+          [ "$VERDICT" = "APPROVE" ] || echo "::warning::AI review verdict: ${VERDICT:-none} (advisory, not blocking)"
