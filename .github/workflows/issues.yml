@@ -6,6 +6,9 @@ on:
   issue_comment:
     types: [created]
 
+env:
+  OLLAMA_URL: ${{ vars.OLLAMA_URL || 'http://192.168.1.189:11434' }}
+
 jobs:
   suggest-fix:
     if: >-
@@ -28,7 +31,7 @@ jobs:
         run: |
           ask() {
             jq -n --arg p "$1" '{model: "gpt-oss:20b", stream: false, think: "low", options: {num_ctx: 16384}, prompt: $p}' |
-              curl -s http://192.168.1.189:11434/api/generate -d @- | jq -r '.response // empty'
+              curl -s "$OLLAMA_URL/api/generate" -d @- | jq -r '.response // empty'
           }
 
           COMMENTS=$(curl -s -H "Authorization: Bearer $TOKEN" "${{ github.event.issue.comments_url }}" |

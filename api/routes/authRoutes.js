@@ -17,7 +17,6 @@ router.post('/login', async (req, res) => {
     if (!username || !password) {
         return res.send('* Fields Required. Please Try Again.');
     }
-    console.log(`Login attempt: ${username} - ${password}`);
     try {
         const existingUser = await User.findOne({ username });
         if (!existingUser) {
@@ -56,7 +55,6 @@ router.post('/register', async (req, res) => {
             .status(400)
             .send('Username and password length must be at least 8 characters. Please try again.');
     }
-    console.log(`Registration attempt: ${username} - ${password}`);
     try {
         const existingUser = await User.findOne({ username });
         if (existingUser) {

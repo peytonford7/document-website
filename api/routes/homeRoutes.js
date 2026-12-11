@@ -19,11 +19,11 @@ router.get('/', async (req, res) => {
 });
 
 router.get('/about', (req, res) => {
-    res.render('about', { title: 'About' });
+    res.render('about', { title: 'About', user: null });
 });
 
 router.get('/contact', (req, res) => {
-    res.render('contact', { title: 'Contact' });
+    res.render('contact', { title: 'Contact', user: null });
 });
 
 export default router;
